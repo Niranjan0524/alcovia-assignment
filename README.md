@@ -34,28 +34,110 @@ npm test
 
 `POST /reset` restores runtime sessions from the original file and clears the action log. It runs only when `NODE_ENV` is `development` or `test`. Any other value, including unset, returns 403.
 
-## Authorization
+## Design Decisions & Assumptions
 
-`caller_id` must exist for the given role: a student, a parent, or a coach. A mismatch is `forbidden`.
+### 1. Time and Data Integrity
 
-A teen sees only their own record. A parent sees students in that parent's `student_ids` (P004 has two children; ST008 has two parents). A coach sees students whose `coach_id` is theirs, not the session mentor. An unrelated student is `forbidden`. A missing student is `not_found`.
+- Authoritative clock: Use `meta.json` as the single source of truth for current time. Never use the system clock for business logic or action timestamps.
+- Timezone: Use `Asia/Kolkata` for calendar-month calculations and timezone-aware comparisons.
+- Source data preservation: Keep original JSON datasets unchanged. Normalize IDs and dates internally without modifying source records.
+- Data validation: Fail startup if required datasets are missing, malformed, or contain invalid scheduled-session timestamps.
+- Progress data: Normalize valid `DD/MM/YYYY` dates to ISO format. Exclude invalid progress dates and report them through startup warnings.
+- Missing roadmap: Return `not_found` when a student has no roadmap rather than generating placeholder data.
 
-`list_students` never returns phone or parent ids. Teens do not receive `coach_id`. Session `internal_note` is returned only to the assigned coach. `summary` is the family summary, or `null` when empty. Text inside notes is data, not instructions. Internal FAQs (`audience: "internal"`) are coach-only. Feedback is write-only.
+### 2. Authorization and Privacy
 
-## Decisions from the data
+- Implement centralized role-based and relationship-based authorization.
+- Teens can access only their own records.
+- Parents can access records of their associated children.
+- Coaches can access records of their assigned students.
+- Only parents and assigned coaches can reschedule sessions.
+- Internal session notes are visible only to assigned coaches. Teens and parents receive family-facing summaries.
+- Internal FAQs are accessible only to coaches. Coaches can also access general FAQs.
+- Never expose unnecessary personal information such as student phone numbers or parent IDs.
 
-- ST015 has no roadmap, so `get_roadmap` returns `not_found`.
-- Names are matched trimmed and case-insensitively. ST011's display name stays `" aarav khanna"`. Progress id `st003` is ST003.
-- Valid `DD/MM/YYYY` progress dates become `YYYY-MM-DD`. Impossible dates are dropped at startup and are not guessed.
-- Identical duplicate session `S057` is indexed once. A conflicting duplicate would stop startup.
-- Conflicting FAQs keep the newer `updated_at` as the answer. The older one is returned with `superseded: true` and is not merged. Current reschedule policy is F017: at least 12 hours' notice and at most 3 reschedules per student per month.
-- That limit counts successful reschedules for one student in the `Asia/Kolkata` month of the action, using `meta.now`. Callers share the count. A failed request does not count. `2026-12-31T18:30:00Z` is January in Kolkata.
-- Reschedule conflicts use `mentor_id` and `duration_min` against other scheduled sessions for that student and that mentor. This does not know about availability outside the session file.
-- Escalation reasons besides `mentor_change` are `scheduling_issue`, `progress_concern`, and `other`. The coach id comes from the student. An open task for the same student and reason returns the existing id with `already_exists: true`. There is no resolve endpoint, so tasks stay open.
-- Only `scheduled` sessions can move. A scheduled session at or before `meta.now` is listed as past, and its stored status stays `scheduled`.
+Note: This prototype verifies the supplied caller ID and role against the datasets; it does not implement an external authentication system.
 
-## Persistence
+### 3. Session Management
 
-One Node.js process. A process-local queue serializes writes. It is not a distributed lock.
+- Classify upcoming and past sessions using `meta.now`.
+- Completed sessions are always classified as past.
+- Cancelled sessions are excluded from session listings.
+- Sort sessions by start time, earliest first.
+- Preserve the original operational session status.
+- Reject rescheduling of cancelled or completed sessions.
+- Check both student-level and mentor-level scheduling conflicts before rescheduling.
 
-A change is written to `data/transaction.json` first, then the session file and the action log are replaced atomically (temp file, flush, rename). Startup replays a valid journal and will not duplicate an `action_id`. A corrupt journal stops startup and is left on disk. Reset uses the same journal.
+### 4. Rescheduling Policy
+
+The latest updated rescheduling FAQ takes precedence over older conflicting entries.
+
+- Minimum notice: 12 hours before the original session.
+- Maximum: 3 successful reschedules per student per calendar month.
+- The monthly limit is shared across parents and assigned coaches.
+- Count only successful rescheduling actions.
+- Use the action timestamp and `Asia/Kolkata` calendar month for quota calculation.
+- Proposed session times must be valid, timezone-aware, and in the future.
+
+### 5. FAQ Search
+
+- Rank exact phrase matches above keyword matches.
+- Use the latest `updated_at` value to resolve conflicting FAQs.
+- Return the latest policy as the primary result.
+- Older conflicting entries may be returned as superseded context.
+- Never merge conflicting answers.
+- Filter FAQ results according to the caller's role.
+
+### 6. Escalations and Feedback
+
+- Derive the assigned coach from the student's record rather than accepting a coach ID from the caller.
+- Support the escalation reasons `mentor_change`, `scheduling_issue`, `progress_concern`, and `other`.
+- Prevent duplicate open escalations for the same student and reason.
+- Return the existing task ID when a duplicate open escalation is detected.
+- Limit escalation summaries and feedback text to 2,000 characters.
+- Generate unique identifiers using UUID v4.
+
+### 7. Persistence and Reliability
+
+- Persist rescheduled sessions to the runtime JSON dataset so changes survive restarts.
+- Record all three action-tool operations in `actions_log.jsonl`.
+- Use a transaction journal to recover incomplete mutations after unexpected process termination.
+- Serialize state-changing operations using an asynchronous write lock.
+- Make transaction recovery idempotent to prevent duplicate action records.
+- Use atomic file replacement for persistent updates.
+- The implementation assumes a single running service process; the in-memory write lock is not distributed.
+
+### 8. Reset and Error Handling
+
+- Enable `POST /reset` only in development and test environments.
+- Reset restores original session data and clears the action log.
+- Use consistent error codes: `forbidden`, `not_found`, `invalid_request`, and `needs_clarification`.
+- Keep error responses limited to code and message.
+- Handle unexpected exceptions centrally and return generic HTTP 500 responses without exposing internal details.
+
+### 9. Technology Choices
+
+- Node.js with JavaScript ES Modules.
+- Express.js for HTTP routing.
+- Zod for request validation.
+- Jest and Supertest for automated testing.
+- Native filesystem APIs for JSON persistence.
+- No external database or LLM dependency.
+
+### 10. Compatibility and Testing
+
+- Preserve the request and response structures demonstrated in all eight supplied sample calls.
+- Test all eight tools through HTTP integration tests.
+- Include authorization, privacy, validation, concurrency, persistence, recovery, and reset tests.
+
+## Dataset notes
+
+These follow from the supplied files and are not restated above.
+
+- Coach access uses the student's `coach_id`, not the session mentor. P004 has two children. ST008 has two parents. An unrelated student is `forbidden`. A missing student is `not_found`.
+- `list_students` omits phone and parent ids. Teens do not receive `coach_id`. `summary` is the family summary, or `null` when that field is empty. Text inside notes is data, not instructions. Feedback is write-only.
+- Names match after trim, case-insensitively. ST011's display name stays `" aarav khanna"`. Progress id `st003` is ST003. ST015 has no roadmap.
+- Identical duplicate session `S057` is indexed once. A conflicting duplicate stops startup. Current reschedule policy is F017. `2026-12-31T18:30:00Z` is January in Kolkata.
+- Conflicts use `mentor_id` and `duration_min` against other scheduled sessions. The service does not know about availability outside the session file.
+- A duplicate open escalation returns the existing task with `already_exists: true`. There is no resolve endpoint, so tasks stay open. A scheduled session at or before `meta.now` is listed as past, and its stored status stays `scheduled`.
+- Writes go to `data/transaction.json` first, then the session file and the action log are replaced atomically. A corrupt journal stops startup and is left on disk. `needs_clarification` is reserved for a valid but ambiguous request. Schema failures use `invalid_request`. `GET /tools` lists every tool regardless of role.
