@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { createClock, normalizeProgressDate, parseOffsetTimestamp } from "../utils/dates.js";
 import { normalizeId } from "../utils/ids.js";
 import { StartupError } from "../utils/response.js";
+import { recoverTransaction } from "./transactionManager.js";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -204,11 +205,18 @@ export async function loadDataStore(options = {}) {
 
   await fs.mkdir(runtimeDir, { recursive: true });
   const runtimeSessionsPath = path.join(runtimeDir, "sessions.json");
+  const dataDir = path.dirname(runtimeDir);
+  const paths = {
+    sessionsPath: runtimeSessionsPath,
+    actionLogPath: path.join(dataDir, "actions_log.jsonl"),
+    transactionPath: path.join(dataDir, "transaction.json"),
+  };
   try {
     await fs.access(runtimeSessionsPath);
   } catch {
     await fs.copyFile(path.join(originalDir, "sessions.json"), runtimeSessionsPath);
   }
+  await recoverTransaction(paths);
   const runtimeSessionsRaw = await readJson(runtimeSessionsPath);
   requireArray(runtimeSessionsRaw, "sessions.json");
   const runtimeWarnings = [];
@@ -289,5 +297,6 @@ export async function loadDataStore(options = {}) {
     originalDir,
     runtimeDir,
     runtimeSessionsPath,
+    paths,
   };
 }
