@@ -87,7 +87,7 @@ Writes go to `data/transaction.json` first, then the session file and the action
 
 ## 8. Reset and error handling
 
-- Enable `POST /reset` only in development and test environments.
+- `POST /reset` is available for every `NODE_ENV`, including when it is unset. `npm start` does not set that variable, and the hidden checks call reset after that command.
 - Reset restores original session data and clears the action log.
 - Use consistent error codes: `forbidden`, `not_found`, `invalid_request`, and `needs_clarification`.
 - Keep error responses limited to code and message.

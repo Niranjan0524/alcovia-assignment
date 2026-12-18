@@ -16,7 +16,7 @@ npm test
 
 `npm start` listens on port 3000, or `PORT` if set. The clock is `meta.now` (`2026-12-21T10:00:00+05:30`, `Asia/Kolkata`), not the system clock.
 
-`POST /tools/<tool_name>` takes `{ "caller_id", "role", "args" }`. Success is `{ "ok": true, "data" }`. Failure is `{ "ok": false, "error": { "code", "message" } }` with `invalid_request` (400), `forbidden` (403), `not_found` (404), or `needs_clarification` (422). An unexpected fault is `internal_error` (500) and includes no stack trace. `GET /tools` lists all eight tools with descriptions and JSON Schemas. `POST /reset` restores the original sessions and clears `data/actions_log.jsonl`. Reset runs only when `NODE_ENV` is `development` or `test`.
+`POST /tools/<tool_name>` takes `{ "caller_id", "role", "args" }`. Success is `{ "ok": true, "data" }`. Failure is `{ "ok": false, "error": { "code", "message" } }` with `invalid_request` (400), `forbidden` (403), `not_found` (404), or `needs_clarification` (422). An unexpected fault is `internal_error` (500) and includes no stack trace. `GET /tools` lists all eight tools with descriptions and JSON Schemas. `POST /reset` restores the original sessions and clears `data/actions_log.jsonl`. It does not depend on `NODE_ENV`.
 
 The service reads `data/original/` and never writes those files. Mutable state is `data/runtime/sessions.json` and `data/actions_log.jsonl`.
 

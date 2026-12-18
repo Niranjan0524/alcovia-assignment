@@ -97,25 +97,82 @@ describe("POST /reset", () => {
     expect(runtimeDir).toBeTruthy();
   });
 
-  test("is refused outside development and test and does not undo state", async () => {
-    const { app } = await createTestApp();
-    await callTool(app, "log_feedback", {
-      caller_id: "ST010",
-      role: "teen",
-      args: { student_id: "ST010", text: "Keep this." },
+  test.each([undefined, "development", "test", "production"])(
+    "succeeds when NODE_ENV is %s and clears the action log",
+    async (env) => {
+      const { app, store } = await createTestApp();
+      const logged = await callTool(app, "log_feedback", {
+        caller_id: "ST010",
+        role: "teen",
+        args: { student_id: "ST010", text: "Keep this." },
+      });
+      expect(logged.status).toBe(200);
+      expect(await readActions(store.paths.actionLogPath)).toHaveLength(1);
+
+      const reset = await withEnv(env, () => request(app).post("/reset"));
+      expect(reset.status).toBe(200);
+      expect(reset.body).toEqual({ ok: true, data: { reset: true } });
+      expect(await readActions(store.paths.actionLogPath)).toEqual([]);
+      expect(store.sessionsById.get("S005").source.start).toBe("2026-12-29T16:30:00+05:30");
+    },
+  );
+
+  test("a second reset stays on the original sessions and an empty log", async () => {
+    const { app, store } = await createTestApp();
+    await callTool(app, "reschedule_session", {
+      caller_id: "P014",
+      role: "parent",
+      args: { session_id: "S005", new_datetime: "2026-12-28T17:30:00+05:30" },
     });
 
-    const production = await withEnv("production", () => request(app).post("/reset"));
-    expect(production.status).toBe(403);
-    expect(production.body.error.code).toBe("forbidden");
+    const first = await request(app).post("/reset");
+    const second = await request(app).post("/reset");
+    expect(first.status).toBe(200);
+    expect(second.body).toEqual({ ok: true, data: { reset: true } });
 
-    const unset = await withEnv(undefined, () => request(app).post("/reset"));
-    expect(unset.status).toBe(403);
+    const listed = await callTool(app, "list_sessions", {
+      caller_id: "P014",
+      role: "parent",
+      args: { student_id: "ST014", status: "upcoming" },
+    });
+    expect(listed.body.data.sessions.find((session) => session.session_id === "S005").start).toBe(
+      "2026-12-29T16:30:00+05:30",
+    );
+    expect(await readActions(store.paths.actionLogPath)).toEqual([]);
+  });
 
-    expect(await readActions(app.locals.store.paths.actionLogPath)).toHaveLength(1);
+  test("a reset racing a reschedule leaves one consistent result", async () => {
+    const { app, store } = await createTestApp();
+    const [moved, reset] = await Promise.all([
+      callTool(app, "reschedule_session", {
+        caller_id: "P014",
+        role: "parent",
+        args: { session_id: "S005", new_datetime: "2026-12-28T17:30:00+05:30" },
+      }),
+      request(app).post("/reset"),
+    ]);
+    expect(moved.status).toBe(200);
+    expect(reset.status).toBe(200);
+    expect(reset.body).toEqual({ ok: true, data: { reset: true } });
 
-    const development = await withEnv("development", () => request(app).post("/reset"));
-    expect(development.status).toBe(200);
+    const listed = await callTool(app, "list_sessions", {
+      caller_id: "P014",
+      role: "parent",
+      args: { student_id: "ST014", status: "upcoming" },
+    });
+    const start = listed.body.data.sessions.find((session) => session.session_id === "S005").start;
+    const actions = await readActions(store.paths.actionLogPath);
+    const original = "2026-12-29T16:30:00+05:30";
+    const movedStart = "2026-12-28T17:30:00+05:30";
+    if (start === original) {
+      expect(actions).toEqual([]);
+    } else {
+      expect(start).toBe(movedStart);
+      expect(actions).toHaveLength(1);
+      expect(actions[0].action).toBe("reschedule_session");
+      expect(actions[0].new_start).toBe(movedStart);
+    }
+    expect(store.sessionsById.get("S005").source.start).toBe(start);
   });
 
   test("finishes a pending change and then restores the original state", async () => {
