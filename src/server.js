@@ -1,11 +1,14 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp, installErrorHandler } from "./app.js";
+import { registerToolRoutes } from "./routes/tools.routes.js";
 import { loadDataStore } from "./services/dataStore.js";
 
 export async function startServer() {
   const store = await loadDataStore();
-  const app = installErrorHandler(createApp(store));
+  const app = createApp(store);
+  registerToolRoutes(app);
+  installErrorHandler(app);
   const port = Number(process.env.PORT) || 3000;
   const server = await new Promise((resolve) => {
     const listening = app.listen(port, () => {
