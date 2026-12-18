@@ -1,5 +1,7 @@
 import { parseEnvelope, parseToolArgs } from "../middleware/validation.js";
+import { toolRegistry } from "../schemas/toolRegistry.js";
 import { resolveCaller } from "../services/authorization.js";
+import { resetRuntime } from "../services/resetState.js";
 import { escalateToCoach } from "../tools/escalateToCoach.js";
 import { getProgress } from "../tools/getProgress.js";
 import { getRoadmap } from "../tools/getRoadmap.js";
@@ -22,6 +24,19 @@ export const tools = {
 };
 
 export function registerToolRoutes(app) {
+  app.get("/tools", (req, res) => {
+    res.status(200).json({ tools: toolRegistry });
+  });
+
+  app.post("/reset", async (req, res, next) => {
+    try {
+      const data = await resetRuntime(req.app.locals.store);
+      res.status(200).json(ok(data));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   app.post("/tools/:tool_name", async (req, res, next) => {
     try {
       const envelope = parseEnvelope(req.body);

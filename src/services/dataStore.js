@@ -294,6 +294,7 @@ export async function loadDataStore(options = {}) {
     parentsById,
     coachesById,
     roadmapsByStudentId,
+    originalSessions: structuredClone(sessionsRaw),
     originalSessionsById,
     sessionsById,
     progressByStudentId,
