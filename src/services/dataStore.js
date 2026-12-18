@@ -73,6 +73,10 @@ function assertUnique(id, seen, fileName) {
   seen.add(id);
 }
 
+export function replaceRuntimeSessions(store, records) {
+  store.sessionsById = indexSessions(records, []);
+}
+
 function indexSessions(records, warnings) {
   const sessionsById = new Map();
   for (const [index, record] of records.entries()) {

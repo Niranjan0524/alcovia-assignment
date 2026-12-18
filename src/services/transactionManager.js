@@ -151,3 +151,16 @@ export function recoverTransaction(paths) {
 export function commitTransaction(paths, intent, hooks) {
   return withWriteLock(() => commitUnlocked(paths, intent, hooks));
 }
+
+// prepare() runs inside the lock, after any pending journal is recovered.
+export function withMutation(paths, prepare) {
+  return withWriteLock(async () => {
+    await recoverUnlocked(paths);
+    const prepared = await prepare();
+    if (prepared?.intent) {
+      await commitUnlocked(paths, prepared.intent, prepared.hooks);
+    }
+    if (prepared?.after) await prepared.after();
+    return prepared?.result;
+  });
+}
