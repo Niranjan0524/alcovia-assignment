@@ -1,0 +1,11 @@
+node_modules/
+coverage/
+.env
+.env.*
+
+# Mutable runtime state. Original datasets live in data/original and must stay unchanged.
+data/runtime/
+data/actions_log.jsonl
+data/transaction.json
+data/**/*.tmp
+*.log
